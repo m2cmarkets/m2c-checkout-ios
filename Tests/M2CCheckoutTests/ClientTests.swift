@@ -7,6 +7,11 @@ import XCTest
 
 @MainActor
 final class ClientTests: XCTestCase {
+    override func tearDown() async throws {
+        try await assertStatusReadsDrained()
+        try await super.tearDown()
+    }
+
     func testBackendSessionReturnsCompletedAndPersistsAtExposure() async throws {
         let store = FakeResumeStore()
         let client = try M2CCheckoutClient(
@@ -642,15 +647,14 @@ final class ClientTests: XCTestCase {
     }
 
     func testDismissalBoundsCancellationInsensitiveStatusCallback() async throws {
+        let entered = expectation(description: "cancellation-insensitive status callback started")
+        let gate = StatusReadTestGate()
+        defer { gate.release() }
         let client = try M2CCheckoutClient(
             config: M2CCheckoutConfig(
                 returnURLs: config().returnURLs,
                 statusSource: .callback { _ in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
-                            continuation.resume()
-                        }
-                    }
+                    await gate.wait(entered: entered)
                     return .completed
                 },
                 poll: PollPolicy(timeout: 0.02, delays: [0])
@@ -673,6 +677,7 @@ final class ClientTests: XCTestCase {
 
         XCTAssertEqual(result, .canceled(requestID: "req_bounded_dismissal"))
         XCTAssertLessThan(Date().timeIntervalSince(started), 0.75)
+        await fulfillment(of: [entered], timeout: 2)
     }
 
     func testCallbackFailureIsNormalized() async throws {

@@ -144,12 +144,16 @@ public struct StatusPoller: Sendable {
             try await withCheckedThrowingContinuation { continuation in
                 race.install(continuation)
                 let readTask = Task {
-                    defer { limiter.release() }
+                    let result: Result<ClientStatus, Error>
                     do {
-                        race.resolve(.success(try await read()))
+                        result = .success(try await read())
                     } catch {
-                        race.resolve(.failure(error))
+                        result = .failure(error)
                     }
+                    // A resumed caller may immediately need this slot for its backstop.
+                    // Cancellation alone must not release a still-running read's slot.
+                    limiter.release()
+                    race.resolve(result)
                 }
                 let timeoutTask = Task {
                     do {

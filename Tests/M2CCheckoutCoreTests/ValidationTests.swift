@@ -161,6 +161,57 @@ final class ValidationTests: XCTestCase {
         blocker.release()
     }
 
+    func testFinishedReadsReleaseLastSlotBeforeNextRead() async throws {
+        let limiter = StatusReadLimiter(maxConcurrent: 1)
+        let poller = StatusPoller(policy: .default, readLimiter: limiter)
+        // A single permit exposes completion delivery racing its slot release.
+        for iteration in 0..<1_000 {
+            if iteration.isMultiple(of: 2) {
+                let status = try await poller.readOnce(timeout: 2) { .completed }
+                XCTAssertEqual(status, .completed, "iteration \(iteration)")
+            } else {
+                do {
+                    _ = try await poller.readOnce(timeout: 2) {
+                        throw M2CCheckoutError(.invalidRequest, "expected test failure")
+                    }
+                    XCTFail("expected read failure at iteration \(iteration)")
+                } catch let error as M2CCheckoutError {
+                    XCTAssertEqual(error.code, .invalidRequest, "iteration \(iteration)")
+                }
+            }
+        }
+    }
+
+    func testCancellationKeepsSlotUntilUnderlyingReadFinishes() async throws {
+        let limiter = StatusReadLimiter(maxConcurrent: 1)
+        let poller = StatusPoller(policy: .default, readLimiter: limiter)
+        let blocker = CancellationInsensitiveReadBlocker()
+        let entered = expectation(description: "underlying read started")
+        let task = Task {
+            try await poller.readOnce(timeout: 10) {
+                await blocker.wait(entered: entered)
+                return .completed
+            }
+        }
+        defer { task.cancel(); blocker.release() }
+        await fulfillment(of: [entered], timeout: 2)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError { }
+        do {
+            _ = try await poller.readOnce(timeout: 1) {
+                XCTFail("canceled underlying read must still occupy its slot")
+                return .completed
+            }
+            XCTFail("expected capacity rejection")
+        } catch let error as M2CCheckoutError {
+            XCTAssertEqual(error.code, .network)
+        }
+        XCTAssertEqual(blocker.started, 1)
+    }
+
     func testPollerRejectsUnsafePolicies() async {
         let policies = [
             PollPolicy(timeout: 0, delays: [0]),
@@ -240,6 +291,7 @@ private final class CancellationInsensitiveReadBlocker: @unchecked Sendable {
     private let lock = NSLock()
     private var continuations: [CheckedContinuation<Void, Never>] = []
     private var startedCount = 0
+    private var released = false
 
     var started: Int {
         lock.lock()
@@ -247,17 +299,24 @@ private final class CancellationInsensitiveReadBlocker: @unchecked Sendable {
         return startedCount
     }
 
-    func wait() async {
+    func wait(entered: XCTestExpectation? = nil) async {
         await withCheckedContinuation { continuation in
             lock.lock()
             startedCount += 1
-            continuations.append(continuation)
-            lock.unlock()
+            if released {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                continuations.append(continuation)
+                lock.unlock()
+            }
+            entered?.fulfill()
         }
     }
 
     func release() {
         lock.lock()
+        released = true
         let waiting = continuations
         continuations.removeAll()
         lock.unlock()

@@ -7,6 +7,11 @@ import XCTest
 
 @MainActor
 final class StatusBackstopTests: XCTestCase {
+    override func tearDown() async throws {
+        try await assertStatusReadsDrained()
+        try await super.tearDown()
+    }
+
     func testURLAndCallbackProcessingAndRetryableErrorsReachBackstop() async throws {
         for url in [false, true] {
             let codes: [M2CCheckoutErrorCode?] = [nil, .network, .rateLimited, .serviceUnavailable]
@@ -232,9 +237,10 @@ final class StatusBackstopTests: XCTestCase {
     }
 
     func testPollingAndRecoveryUseLastReadSlotWhileCancelledReadsRemainActive() async throws {
+        XCTAssertEqual(availableStatusReadSlots(), 4, "Previous tests must release their status reads")
         let entered = expectation(description: "three status reads started")
         entered.expectedFulfillmentCount = 3
-        let blocker = BackstopReadBlocker()
+        let blocker = StatusReadTestGate()
         let blockedTransport = BackstopTransport(primary: {
             await blocker.wait(entered: entered)
             return .processing
@@ -257,8 +263,10 @@ final class StatusBackstopTests: XCTestCase {
             do { _ = try await task.value; XCTFail("expected cancellation") }
             catch is CancellationError { }
         }
+        XCTAssertEqual(availableStatusReadSlots(), 1, "Canceled underlying reads must retain exactly three slots")
         for short in [false, true] {
             for backstop in [false, true] {
+                let scenario = "short=\(short), backstop=\(backstop)"
                 let time = BackstopTime()
                 let store = BackstopStore()
                 let transport = BackstopTransport(primary: {
@@ -281,11 +289,11 @@ final class StatusBackstopTests: XCTestCase {
                     )
                     result = try await client.tryResume()
                 }
-                XCTAssertEqual(result, .completed(requestID: "req_original"))
-                XCTAssertGreaterThan(transport.primaryCalls, 0)
-                XCTAssertEqual(transport.backstopCalls, backstop ? 1 : 0)
-                XCTAssertEqual(transport.auctionCalls, 0)
-                XCTAssertNil(store.record)
+                XCTAssertEqual(result, .completed(requestID: "req_original"), scenario)
+                XCTAssertGreaterThan(transport.primaryCalls, 0, scenario)
+                XCTAssertEqual(transport.backstopCalls, backstop ? 1 : 0, scenario)
+                XCTAssertEqual(transport.auctionCalls, 0, scenario)
+                XCTAssertNil(store.record, scenario)
             }
         }
     }
@@ -353,33 +361,6 @@ final class StatusBackstopTests: XCTestCase {
                         store: BackstopStore? = nil, enabled: Bool = true, timeout: TimeInterval = 20) throws -> M2CCheckoutClient {
         try M2CCheckoutClient(config: configuration(source: source, enabled: enabled, timeout: timeout),
                               transport: transport, browser: BackstopBrowser(), resumeStore: store ?? BackstopStore(), clock: time, sleeper: time)
-    }
-}
-
-private final class BackstopReadBlocker: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuations: [CheckedContinuation<Void, Never>] = []
-    private var released = false
-    func wait(entered: XCTestExpectation) async {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if released {
-                lock.unlock()
-                continuation.resume()
-            } else {
-                continuations.append(continuation)
-                lock.unlock()
-            }
-            entered.fulfill()
-        }
-    }
-    func release() {
-        lock.lock()
-        released = true
-        let waiting = continuations
-        continuations.removeAll()
-        lock.unlock()
-        waiting.forEach { $0.resume() }
     }
 }
 

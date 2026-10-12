@@ -24,9 +24,10 @@ availability. Forward warm and cold returns through
 
 For HTTPS checkout or shop-session returns using a mobile publishable key,
 register each exact origin under **Mobile return origins** in M2C Credentials.
-Live keys require HTTPS; test keys also permit explicitly registered loopback
-HTTP origins. Register origins without paths, queries, or fragments. This is
-separate from the app's Universal Link setup and custom return schemes.
+The SDK requires HTTPS with both live and test keys; HTTP return URLs, including
+loopback, are not supported. Register origins without paths, queries, or
+fragments. This is separate from the app's Universal Link setup and custom return
+schemes. Use a registered custom scheme for local testing without HTTPS.
 
 ## Recovery
 

@@ -31,8 +31,9 @@ mobile key per app and environment makes rotation and incident response clearer.
 For HTTPS checkout or shop-session return URLs, also add each exact origin
 (for example, `https://checkout.example.com`) under **Mobile return origins** on
 that mobile publishable key. Register the origin without a path, query, or
-fragment. Live keys require HTTPS; test keys additionally allow explicitly
-registered loopback HTTP origins. An empty list blocks HTTP(S) returns.
+fragment. The SDK requires HTTPS with both live and test keys; HTTP return URLs,
+including loopback, are not supported. An empty list blocks HTTPS returns. Use a
+registered custom scheme for local testing without HTTPS.
 This registration is separate from Universal Links and from the custom schemes.
 
 ## 2. Add the Swift package
@@ -326,6 +327,10 @@ from the distributed build.
 
 ## Troubleshooting
 
+- **Native SDK CI failure**: download the `ios-<runner>-test-results` artifact
+  (`ios-release-test-results` on releases) within seven days. Open the `.xcresult`
+  bundle in Xcode for individual assertions and test logs. Weekly sanitizer runs
+  use a separate `ios-tsan.xcresult` bundle.
 - **`success_url scheme is not registered for this key`**: add the exact scheme
   to that test or live mobile publishable key. Do not include `://` in the
   dashboard field.

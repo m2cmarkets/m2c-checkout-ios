@@ -1,10 +1,11 @@
 # M2C Checkout for iOS
 
-For mobile HTTP(S) checkout or shop-session returns, register each exact origin
-under **Mobile return origins** on the publishable key in Credentials. Live keys
-require HTTPS; test keys also allow explicitly registered loopback HTTP origins.
-Empty registration blocks HTTP(S) returns. Paths and queries belong in the return
-URL, not the origin registration. Custom schemes remain separately registered.
+For HTTPS checkout or shop-session returns, register each exact origin under
+**Mobile return origins** on the publishable key in Credentials. The SDK requires
+HTTPS with both live and test keys; HTTP return URLs, including loopback, are not
+supported. Empty registration blocks HTTPS returns. Paths and queries belong in
+the return URL, not the origin registration. Custom schemes remain separately
+registered and can be used for local testing.
 
 Shop sessions use the sibling `M2CShopSessionClient`. They create one vendor
 storefront browsing session, launch it without waiting for a return, and offer
@@ -17,7 +18,7 @@ Add `https://github.com/m2cmarkets/m2c-checkout-ios.git` in Swift Package
 Manager, select the `M2CCheckout` product, choose a released semantic version,
 and import `M2CCheckout`.
 
-Current version: `0.11.0`.
+Current version: `0.11.1`.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete dashboard, return-routing,
 status-endpoint, release-build, and TestFlight or App Store deployment setup.

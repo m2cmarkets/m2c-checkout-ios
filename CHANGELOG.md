@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.1 - 2026-10-12
+
+- Release completed status-read capacity before delivering success or failure,
+  so immediate polling and backstop reads can reuse the last available slot.
+  Canceled reads retain their slot until the underlying operation finishes.
+- Ensure cancellation and timeout tests drain their background status reads,
+  with explicit capacity checks to diagnose test isolation failures.
+
 ## 0.11.0 - 2026-10-05
 
 - Polling and recovery retain one read permit per primary or backstop request,
