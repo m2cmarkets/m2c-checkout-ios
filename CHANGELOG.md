@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 - 2026-10-18
+
+- **Breaking:** `AuctionRequest` requires `productID`; `transactionValue`
+  and `description` are removed. Register products in Dashboard > Products.
+  Quantity defaults to one; currency selects a configured product price.
+- **Breaking:** `FallbackContext` replaces `transactionValue`, `currency`,
+  and `description` with `productID` and `quantity`. Update fallback handlers
+  to map product IDs to StoreKit products.
+- Live and test share the catalog. Fulfill from verified merchant webhooks.
+
 ## 0.11.1 - 2026-10-12
 
 - Release completed status-read capacity before delivering success or failure,

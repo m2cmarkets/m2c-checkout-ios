@@ -62,9 +62,8 @@ public struct FallbackContext: Sendable {
     public let requestID: String?
     public let fallbackProductID: String?
     public let latencyMilliseconds: Int64
-    public let transactionValue: Decimal?
-    public let currency: String?
-    public let description: String?
+    public let productID: String?
+    public let quantity: Int?
     public let reference: String?
 
     public init(
@@ -74,9 +73,8 @@ public struct FallbackContext: Sendable {
         requestID: String?,
         fallbackProductID: String?,
         latencyMilliseconds: Int64,
-        transactionValue: Decimal?,
-        currency: String?,
-        description: String?,
+        productID: String?,
+        quantity: Int?,
         reference: String?
     ) {
         self.attemptID = attemptID
@@ -85,9 +83,8 @@ public struct FallbackContext: Sendable {
         self.requestID = requestID
         self.fallbackProductID = fallbackProductID
         self.latencyMilliseconds = latencyMilliseconds
-        self.transactionValue = transactionValue
-        self.currency = currency
-        self.description = description
+        self.productID = productID
+        self.quantity = quantity
         self.reference = reference
     }
 }
@@ -113,9 +110,9 @@ public struct CheckoutSession: Sendable {
 }
 
 public struct AuctionRequest: Sendable {
-    public let transactionValue: Decimal
+    public let productID: String
     public let currency: String?
-    public let description: String?
+    public let quantity: Int
     public let successURL: URL?
     public let cancelURL: URL?
     public let reference: String?
@@ -124,9 +121,9 @@ public struct AuctionRequest: Sendable {
     public let referrer: String?
 
     public init(
-        transactionValue: Decimal,
+        productID: String,
         currency: String? = nil,
-        description: String? = nil,
+        quantity: Int = 1,
         successURL: URL? = nil,
         cancelURL: URL? = nil,
         reference: String? = nil,
@@ -134,9 +131,9 @@ public struct AuctionRequest: Sendable {
         language: String? = nil,
         referrer: String? = nil
     ) {
-        self.transactionValue = transactionValue
+        self.productID = productID
         self.currency = currency
-        self.description = description
+        self.quantity = quantity
         self.successURL = successURL
         self.cancelURL = cancelURL
         self.reference = reference

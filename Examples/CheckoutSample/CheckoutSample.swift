@@ -32,7 +32,7 @@ struct CheckoutSampleApp: App {
 private final class SampleModel: NSObject, ObservableObject,
     M2CCheckoutPresentationContextProviding {
     @Published var publishableKey = "pub_test_replace_me"
-    @Published var amount = "4.99"
+    @Published var productID = ""
     @Published var currency = "USD"
     @Published var persistentBrowser = false
     @Published var log = "Ready"
@@ -49,17 +49,16 @@ private final class SampleModel: NSObject, ObservableObject,
     }
 
     func start(fallbackEnabled: Bool) {
-        guard let value = Decimal(string: amount), !currency.isEmpty else {
-            append("Invalid amount or currency")
+        guard !productID.isEmpty else {
+            append("Enter your product ID from Dashboard > Products")
             return
         }
         run {
             let client = try self.makeClient(fallbackEnabled: fallbackEnabled)
             let result = try await client.start(
                 request: .init(
-                    transactionValue: value,
+                    productID: self.productID,
                     currency: self.currency,
-                    description: "Native SDK test item",
                     reference: UUID().uuidString
                 ),
                 presentationContext: self,
@@ -209,8 +208,8 @@ private struct CheckoutView: View {
                 TextField("pub_test_...", text: $model.publishableKey)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
-                TextField("Amount", text: $model.amount)
-                    .keyboardType(.decimalPad)
+                TextField("Product ID", text: $model.productID)
+                    .autocapitalization(.none)
                 TextField("Currency", text: $model.currency)
                     .autocapitalization(.allCharacters)
                 Toggle("Persistent browser state", isOn: $model.persistentBrowser)

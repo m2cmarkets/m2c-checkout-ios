@@ -18,7 +18,7 @@ Add `https://github.com/m2cmarkets/m2c-checkout-ios.git` in Swift Package
 Manager, select the `M2CCheckout` product, choose a released semantic version,
 and import `M2CCheckout`.
 
-Current version: `0.11.1`.
+Current version: `0.12.0`.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete dashboard, return-routing,
 status-endpoint, release-build, and TestFlight or App Store deployment setup.
@@ -48,9 +48,8 @@ let client = try M2CCheckoutClient(
 
 let result = try await client.start(
     request: .init(
-        transactionValue: 4.99,
-        currency: "USD",
-        description: "100 Gems",
+        productID: "gems_100",
+  quantity: 1,
         reference: "order_123"
     ),
     presentationContext: presentationProvider
@@ -200,3 +199,5 @@ permitted. Store rules vary by product category, region, program, and checkout
 surface. The merchant must confirm that each use is permitted and complete any
 required entitlement, disclosure, or alternative-billing work before enabling
 it. Native billing fallback remains the merchant's own StoreKit integration.
+
+Client-initiated checkout uses your product ID, such as `gems_100`, registered in Dashboard > Products for the key's account. Products, prices, and availability are shared across live and test; credentials, routing, and transactions remain separate. Product IDs are case-sensitive: 1-128 ASCII letters, digits, `.`, `_`, `:` or `-`, starting with a letter or digit. Pass optional currency (`currency` in web, iOS and Android; `Currency` in Unity) to select a configured price; it is required when the product has multiple active currencies and must be an uppercase supported ISO 4217 code. Quantity defaults to one and cannot exceed the configured maximum. M2C resolves the amount and description. Price edits keep your product ID stable and apply to new checkouts in both modes. Generated database and price IDs stay internal. Secret-key backend checkout supports either the same product IDs or raw server-calculated pricing; do not combine product IDs with raw amounts or descriptions. Fulfill from the signed webhook's `catalog_purchase` snapshot; a client reference is not buyer authentication.

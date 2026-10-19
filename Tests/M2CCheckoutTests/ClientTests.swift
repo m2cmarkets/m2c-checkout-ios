@@ -427,7 +427,7 @@ final class ClientTests: XCTestCase {
 
         do {
             _ = try await client.start(
-                request: AuctionRequest(transactionValue: 1),
+                request: AuctionRequest(productID: "gems_100"),
                 presentationContext: PresentationProvider()
             )
             XCTFail("expected cancellation")
@@ -573,7 +573,7 @@ final class ClientTests: XCTestCase {
 
         let result = try await client.start(
             request: AuctionRequest(
-                transactionValue: 1,
+                productID: "gems_100",
                 successURL: success,
                 cancelURL: cancel
             ),

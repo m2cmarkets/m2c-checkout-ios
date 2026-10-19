@@ -715,9 +715,8 @@ public final class M2CCheckoutClient {
             requestID: requestID,
             fallbackProductID: options.fallbackProductID,
             latencyMilliseconds: Int64(clock.now().timeIntervalSince(started) * 1_000),
-            transactionValue: request?.transactionValue,
-            currency: request?.currency,
-            description: request?.description,
+            productID: request?.productID,
+            quantity: request?.quantity,
             reference: request?.reference
         )
         let decision: FallbackDecision

@@ -115,17 +115,11 @@ public enum CheckoutValidation {
     }
 
     public static func validateRequest(_ request: AuctionRequest) throws {
-        let numericValue = NSDecimalNumber(decimal: request.transactionValue).doubleValue
-        guard numericValue.isFinite,
-              numericValue >= 0.000001,
-              numericValue <= 5_000_000_000 else {
-            throw M2CCheckoutError(.invalidRequest, "transactionValue is outside the supported range")
+        guard request.productID.range(of: "\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\\z", options: .regularExpression) != nil, (1...1000).contains(request.quantity) else {
+            throw M2CCheckoutError(.invalidRequest, "productID must be a valid publisher product ID and quantity must be from 1 to 1000")
         }
-        if let currency = request.currency, currency.isEmpty {
-            throw M2CCheckoutError(.invalidRequest, "currency must be non-empty")
-        }
-        if let description = request.description, description.utf8.count > 256 {
-            throw M2CCheckoutError(.invalidRequest, "description is too long")
+        if let currency = request.currency, currency.range(of: "^[A-Z]{3}$", options: .regularExpression) == nil || currency.utf8.count != 3 {
+            throw M2CCheckoutError(.invalidRequest, "currency must be an uppercase three-letter currency code")
         }
         if let reference = request.reference {
             let trimmed = reference.trimmingCharacters(in: .whitespacesAndNewlines)

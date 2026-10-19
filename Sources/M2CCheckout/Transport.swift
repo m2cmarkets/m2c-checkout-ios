@@ -85,9 +85,9 @@ final class CheckoutTransport: CheckoutTransporting, @unchecked Sendable {
         try CheckoutValidation.validateReturnURLs(success: successURL, cancel: cancelURL)
 
         let body = AuctionWireRequest(
-            transactionValue: request.transactionValue,
+            productID: request.productID,
             currency: request.currency,
-            description: request.description,
+            quantity: request.quantity,
             successURL: successURL.absoluteString,
             cancelURL: cancelURL.absoluteString,
             reference: request.reference,
@@ -490,9 +490,9 @@ private final class BoundedSessionDelegate: NSObject, URLSessionDataDelegate, @u
 }
 
 private struct AuctionWireRequest: Encodable {
-    let transactionValue: Decimal
+    let productID: String
     let currency: String?
-    let description: String?
+    let quantity: Int
     let successURL: String
     let cancelURL: String
     let reference: String?
@@ -503,8 +503,8 @@ private struct AuctionWireRequest: Encodable {
     let platform = "ios"
 
     enum CodingKeys: String, CodingKey {
-        case transactionValue = "transaction_value"
-        case currency, description
+        case productID = "product_id"
+        case currency, quantity
         case successURL = "success_url"
         case cancelURL = "cancel_url"
         case reference, segments, language, referrer

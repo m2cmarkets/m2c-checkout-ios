@@ -21,15 +21,26 @@ final class ValidationTests: XCTestCase {
         }
     }
 
+    func testPublisherProductIDAndCurrency() {
+        XCTAssertNoThrow(try CheckoutValidation.validateRequest(AuctionRequest(productID: "com.game:gems-100", currency: "EUR")))
+        for id in ["", "a/b", "has space", "_first", "é", String(repeating: "x", count: 129), "gems\n"] {
+            XCTAssertThrowsError(try CheckoutValidation.validateRequest(AuctionRequest(productID: id)))
+        }
+        for currency in ["", "usd", "USD\n"] {
+            XCTAssertThrowsError(try CheckoutValidation.validateRequest(AuctionRequest(productID: "gems_100", currency: currency)))
+        }
+        XCTAssertEqual(AuctionRequest(productID: "gems_100", currency: "EUR").currency, "EUR")
+    }
+
     func testAuctionReferenceMustBeOpaqueID() {
         for reference in ["order_ABC-1.v2:eu", "  order-1  ", "   "] {
             XCTAssertNoThrow(
-                try CheckoutValidation.validateRequest(AuctionRequest(transactionValue: 1, reference: reference))
+                try CheckoutValidation.validateRequest(AuctionRequest(productID: "gems_100", reference: reference))
             )
         }
         for reference in ["jane@example.com", "Jane Doe", "https://shop.example/o/1", "caf\u{e9}", String(repeating: "x", count: 129)] {
             XCTAssertThrowsError(
-                try CheckoutValidation.validateRequest(AuctionRequest(transactionValue: 1, reference: reference))
+                try CheckoutValidation.validateRequest(AuctionRequest(productID: "gems_100", reference: reference))
             ) { error in
                 XCTAssertEqual((error as? M2CCheckoutError)?.code, .invalidRequest)
             }

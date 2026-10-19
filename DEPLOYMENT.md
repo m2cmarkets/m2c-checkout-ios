@@ -212,14 +212,18 @@ view and return that attached controller. The checked-in sample demonstrates
 this pattern. Do not search global windows or guess a root view controller in
 the SDK.
 
-The app can ask M2C to create the checkout session:
+The app can ask M2C to create the checkout session. First activate the publisher
+account and create `gems_100` in **Dashboard > Products** with an active USD
+price. The catalog is shared across live and Test Mode. M2C resolves the amount
+and description; `currency` selects a configured price and may be omitted only
+when the product has one active currency.
 
 ```swift
 let result = try await checkoutClient.start(
     request: .init(
-        transactionValue: 4.99,
+        productID: "gems_100",
         currency: "USD",
-        description: "100 Gems",
+        quantity: 1,
         reference: orderID
     ),
     presentationContext: checkoutPresenter
