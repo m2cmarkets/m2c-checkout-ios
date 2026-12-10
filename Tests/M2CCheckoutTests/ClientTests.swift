@@ -586,6 +586,131 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(store.lastSaved?.cancelReturnURL, cancel.absoluteString)
     }
 
+    func testPrivateBrowsingRejectsRequestHTTPSReturnBeforeAuctionOrLaunch() async throws {
+        let store = FakeResumeStore()
+        let transport = FakeTransport(status: .completed)
+        let browser = FakeBrowser(result: .dismissed)
+        let client = try M2CCheckoutClient(
+            config: M2CCheckoutConfig(
+                publishableKey: "pub_test_example",
+                returnURLs: ReturnURLs(
+                    success: URL(string: "mygame://checkout/return")!,
+                    cancel: URL(string: "mygame://checkout/cancel")!
+                ),
+                statusSource: .callback { _ in .completed },
+                browserMode: .inApp,
+                privateBrowsing: true
+            ),
+            transport: transport,
+            browser: browser,
+            resumeStore: store,
+            clock: FixedClock(),
+            sleeper: ImmediateSleeper()
+        )
+
+        do {
+            _ = try await client.start(
+                request: AuctionRequest(
+                    productID: "gems_100",
+                    successURL: URL(string: "https://merchant.example/checkout/return")!,
+                    cancelURL: URL(string: "https://merchant.example/checkout/cancel")!
+                ),
+                presentationContext: PresentationProvider()
+            )
+            XCTFail("expected private browsing to reject an https return")
+        } catch let error as M2CCheckoutError {
+            XCTAssertEqual(error.code, .invalidRequest)
+            XCTAssertEqual(
+                error.message,
+                "privateBrowsing requires custom-scheme return URLs; an https return URL cannot return to a private session"
+            )
+        }
+        XCTAssertEqual(transport.createAuctionCalls, 0)
+        XCTAssertNil(browser.callbackURL)
+        XCTAssertFalse(store.saved)
+    }
+
+    func testUnregisteredRequestReturnSchemeIsRejectedBeforeAuctionOrLaunch() async throws {
+        let store = FakeResumeStore()
+        let transport = FakeTransport(status: .completed)
+        let browser = FakeBrowser(result: .dismissed)
+        let client = try M2CCheckoutClient(
+            config: M2CCheckoutConfig(
+                publishableKey: "pub_test_example",
+                returnURLs: ReturnURLs(
+                    success: URL(string: "mygame://checkout/return")!,
+                    cancel: URL(string: "mygame://checkout/cancel")!
+                ),
+                statusSource: .callback { _ in .completed }
+            ),
+            transport: transport,
+            browser: browser,
+            resumeStore: store,
+            clock: FixedClock(),
+            sleeper: ImmediateSleeper(),
+            registeredURLSchemes: ["mygame"]
+        )
+
+        do {
+            _ = try await client.start(
+                request: AuctionRequest(
+                    productID: "gems_100",
+                    successURL: URL(string: "othergame://checkout/return")!,
+                    cancelURL: URL(string: "othergame://checkout/cancel")!
+                ),
+                presentationContext: PresentationProvider()
+            )
+            XCTFail("expected an unregistered return scheme to be rejected")
+        } catch let error as M2CCheckoutError {
+            XCTAssertEqual(error.code, .invalidRequest)
+            XCTAssertEqual(
+                error.message,
+                "return URL scheme othergame is not registered in the app's CFBundleURLTypes, so the browser cannot return to the app"
+            )
+        }
+        XCTAssertEqual(transport.createAuctionCalls, 0)
+        XCTAssertNil(browser.callbackURL)
+        XCTAssertFalse(store.saved)
+    }
+
+    // Validation accepts this config either way, so only the presenter's own
+    // arguments show whether a private checkout would open the private surface.
+    func testPrivateBrowsingAndModeReachThePresenter() async throws {
+        let browser = FakeBrowser(
+            result: .returned(URL(string: "mygame://checkout/return?request_id=req_private")!)
+        )
+        let client = try M2CCheckoutClient(
+            config: M2CCheckoutConfig(
+                returnURLs: ReturnURLs(
+                    success: URL(string: "mygame://checkout/return")!,
+                    cancel: URL(string: "mygame://checkout/cancel")!
+                ),
+                statusSource: .callback { _ in .completed },
+                poll: PollPolicy(timeout: 1, delays: [0]),
+                browserMode: .inApp,
+                privateBrowsing: true
+            ),
+            transport: FakeTransport(status: .completed),
+            browser: browser,
+            resumeStore: FakeResumeStore(),
+            clock: FixedClock(),
+            sleeper: ImmediateSleeper()
+        )
+
+        let result = try await client.start(
+            session: CheckoutSession(
+                checkoutURL: URL(string: "https://vendor.example/pay")!,
+                requestID: "req_private",
+                ttl: nil
+            ),
+            presentationContext: PresentationProvider()
+        )
+
+        XCTAssertEqual(result, .completed(requestID: "req_private"))
+        XCTAssertEqual(browser.mode, .inApp)
+        XCTAssertEqual(browser.privateBrowsing, true)
+    }
+
     func testDismissalSurfacesNonRetryableStatusError() async throws {
         let expected = M2CCheckoutError(.authenticationFailed, "bad status credentials")
         let client = try M2CCheckoutClient(
@@ -916,6 +1041,7 @@ private enum TestStatusCallbackError: Error {
 
 private final class FakeTransport: CheckoutTransporting, @unchecked Sendable {
     let status: ClientStatus
+    private(set) var createAuctionCalls = 0
 
     init(status: ClientStatus) {
         self.status = status
@@ -927,7 +1053,8 @@ private final class FakeTransport: CheckoutTransporting, @unchecked Sendable {
         publishableKey: String,
         timeout: TimeInterval
     ) async throws -> CheckoutSession {
-        CheckoutSession(
+        createAuctionCalls += 1
+        return CheckoutSession(
             checkoutURL: URL(string: "https://vendor.example/pay")!,
             requestID: "req_auction",
             ttl: 60
@@ -993,6 +1120,8 @@ private final class BlockingStatusTransport: CheckoutTransporting, @unchecked Se
 private final class FakeBrowser: BrowserPresenting {
     let result: BrowserOutcome
     private(set) var callbackURL: URL?
+    private(set) var mode: BrowserMode?
+    private(set) var privateBrowsing: Bool?
 
     init(result: BrowserOutcome) {
         self.result = result
@@ -1002,10 +1131,13 @@ private final class FakeBrowser: BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {
         self.callbackURL = callbackURL
+        self.mode = mode
+        self.privateBrowsing = privateBrowsing
         onExposed()
         return result
     }
@@ -1023,6 +1155,7 @@ private final class BufferedReturnBrowser: BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {
@@ -1049,6 +1182,7 @@ private final class StaleThenCurrentForwardedBrowser: BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {
@@ -1074,6 +1208,7 @@ private final class FailingBrowser: BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {
@@ -1093,6 +1228,7 @@ private final class ExposedBlockingBrowser: BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {
@@ -1115,6 +1251,7 @@ private final class PreExposureBlockingBrowser: BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {
@@ -1137,6 +1274,7 @@ private final class CancellationInsensitiveFailingBrowser: BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {

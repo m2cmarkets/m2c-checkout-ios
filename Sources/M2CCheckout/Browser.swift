@@ -16,15 +16,35 @@ enum BrowserPresentationRoute: Equatable {
     case external
 }
 
-func browserPresentationRoute(callbackURL: URL, mode: BrowserMode) -> BrowserPresentationRoute {
-    if mode == .externalBrowser {
+// Throws instead of choosing another surface: a request for a private session
+// that opened a browser with saved website data would break the caller's
+// privacy expectation without telling them.
+func browserPresentationRoute(
+    callbackURL: URL,
+    mode: BrowserMode,
+    privateBrowsing: Bool
+) throws -> BrowserPresentationRoute {
+    switch mode {
+    case .externalBrowser:
+        guard !privateBrowsing else {
+            throw M2CCheckoutError(
+                .invalidRequest,
+                "privateBrowsing requires browserMode .inApp"
+            )
+        }
         return .external
+    case .inApp:
+        guard privateBrowsing else { return .safariViewController }
+        // The authentication session is the only private surface, and it
+        // returns through one custom callback scheme.
+        guard callbackURL.scheme?.lowercased() != "https" else {
+            throw M2CCheckoutError(
+                .invalidRequest,
+                "privateBrowsing requires custom-scheme return URLs; an https return URL cannot return to a private session"
+            )
+        }
+        return .authenticationSession
     }
-    if mode == .inAppPersistent {
-        return .safariViewController
-    }
-    if callbackURL.scheme?.lowercased() == "https" { return .external }
-    return .authenticationSession
 }
 
 @MainActor
@@ -33,6 +53,7 @@ protocol BrowserPresenting: AnyObject {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome
@@ -334,11 +355,16 @@ final class SystemBrowserPresenter: NSObject, BrowserPresenting {
         checkoutURL: URL,
         callbackURL: URL,
         mode: BrowserMode,
+        privateBrowsing: Bool,
         presentationContext: M2CCheckoutPresentationContextProviding,
         onExposed: @MainActor @escaping () -> Void
     ) async throws -> BrowserOutcome {
         try await withTaskCancellationHandler {
-            switch browserPresentationRoute(callbackURL: callbackURL, mode: mode) {
+            switch try browserPresentationRoute(
+                callbackURL: callbackURL,
+                mode: mode,
+                privateBrowsing: privateBrowsing
+            ) {
             case .external:
                 return try await openExternal(checkoutURL, onExposed: onExposed)
             case .safariViewController:

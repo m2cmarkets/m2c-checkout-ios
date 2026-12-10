@@ -23,7 +23,7 @@ final class ShopSessionClientTests: XCTestCase {
         let client = try M2CShopSessionClient(
             config: M2CSessionConfig(
                 publishableKey: "pub_test_session",
-                browserMode: .inAppPersistent
+                browserMode: .inApp
             ),
             transport: transport,
             browser: browser,
@@ -40,7 +40,7 @@ final class ShopSessionClientTests: XCTestCase {
         XCTAssertEqual(browser.launchCalls, 1)
         XCTAssertEqual(browser.shopURL, created.shopURL)
         XCTAssertEqual(browser.returnURL, request.returnURL)
-        XCTAssertEqual(browser.mode, .inAppPersistent)
+        XCTAssertEqual(browser.mode, .inApp)
         XCTAssertTrue(browser.presenter === presenter)
         XCTAssertEqual(handle.sessionID, created.sessionID)
         XCTAssertEqual(handle.sessionExpiresAt, created.sessionExpiresAt)
@@ -48,12 +48,34 @@ final class ShopSessionClientTests: XCTestCase {
         XCTAssertEqual(handle.shopURL, created.shopURL)
     }
 
+    func testDefaultModeOpensTheDefaultBrowser() async throws {
+        let browser = RecordingShopBrowser()
+        let client = try M2CShopSessionClient(
+            config: M2CSessionConfig(publishableKey: "pub_test_session"),
+            transport: RecordingShopSessionTransport(created: createdSession()),
+            browser: browser,
+            clock: FixedShopSessionClock()
+        )
+
+        _ = try await client.startShopSession(
+            ShopSessionRequest(currency: "USD"),
+            from: UIViewController()
+        )
+
+        XCTAssertEqual(browser.mode, .externalBrowser)
+        XCTAssertNoThrow(
+            try SystemShopSessionBrowserPresenter(
+                safariPresentationDriver: RecordingShopSafariPresentationDriver()
+            ).prepareLaunch(mode: .externalBrowser, presenter: UIViewController())
+        )
+    }
+
     func testUnavailablePresenterFailsBeforeSessionCreation() async throws {
         let transport = RecordingShopSessionTransport(created: createdSession())
         let client = try M2CShopSessionClient(
             config: M2CSessionConfig(
                 publishableKey: "pub_test_session",
-                browserMode: .inAppPreferred
+                browserMode: .inApp
             ),
             transport: transport,
             browser: SystemShopSessionBrowserPresenter(
@@ -82,7 +104,10 @@ final class ShopSessionClientTests: XCTestCase {
         defer { window.isHidden = true }
         let transport = RecordingShopSessionTransport(created: createdSession())
         let client = try M2CShopSessionClient(
-            config: M2CSessionConfig(publishableKey: "pub_test_session"),
+            config: M2CSessionConfig(
+                publishableKey: "pub_test_session",
+                browserMode: .inApp
+            ),
             transport: transport,
             browser: SystemShopSessionBrowserPresenter(
                 safariPresentationDriver: RecordingShopSafariPresentationDriver()
@@ -113,7 +138,10 @@ final class ShopSessionClientTests: XCTestCase {
             acceptsPresentation: false
         )
         let refusedClient = try M2CShopSessionClient(
-            config: M2CSessionConfig(publishableKey: "pub_test_session"),
+            config: M2CSessionConfig(
+                publishableKey: "pub_test_session",
+                browserMode: .inApp
+            ),
             transport: RecordingShopSessionTransport(created: createdSession()),
             browser: SystemShopSessionBrowserPresenter(
                 safariPresentationDriver: refusedDriver
@@ -134,7 +162,10 @@ final class ShopSessionClientTests: XCTestCase {
 
         let returnURL = URL(string: "mygame://shop/closed")!
         let nextClient = try M2CShopSessionClient(
-            config: M2CSessionConfig(publishableKey: "pub_test_session"),
+            config: M2CSessionConfig(
+                publishableKey: "pub_test_session",
+                browserMode: .inApp
+            ),
             transport: RecordingShopSessionTransport(created: createdSession()),
             browser: SystemShopSessionBrowserPresenter(
                 safariPresentationDriver: RecordingShopSafariPresentationDriver()
@@ -160,7 +191,10 @@ final class ShopSessionClientTests: XCTestCase {
             safariPresentationDriver: firstDriver
         )
         let firstClient = try M2CShopSessionClient(
-            config: M2CSessionConfig(publishableKey: "pub_test_session"),
+            config: M2CSessionConfig(
+                publishableKey: "pub_test_session",
+                browserMode: .inApp
+            ),
             transport: RecordingShopSessionTransport(created: createdSession()),
             browser: firstBrowser,
             clock: FixedShopSessionClock()
@@ -176,7 +210,10 @@ final class ShopSessionClientTests: XCTestCase {
         let returnURL = URL(string: "mygame://shop/next-closed")!
         defer { _ = M2CShopSessionClient.handleOpenURL(returnURL) }
         let nextClient = try M2CShopSessionClient(
-            config: M2CSessionConfig(publishableKey: "pub_test_session"),
+            config: M2CSessionConfig(
+                publishableKey: "pub_test_session",
+                browserMode: .inApp
+            ),
             transport: RecordingShopSessionTransport(created: createdSession()),
             browser: SystemShopSessionBrowserPresenter(
                 safariPresentationDriver: RecordingShopSafariPresentationDriver()
@@ -205,7 +242,7 @@ final class ShopSessionClientTests: XCTestCase {
         try await browser.launch(
             shopURL: shopURL,
             returnURL: expectedReturn,
-            mode: .inAppPreferred,
+            mode: .inApp,
             presenter: host
         )
         defer { _ = M2CShopSessionClient.handleOpenURL(expectedReturn) }
@@ -242,7 +279,7 @@ final class ShopSessionClientTests: XCTestCase {
         try await firstBrowser.launch(
             shopURL: shopURL,
             returnURL: firstReturn,
-            mode: .inAppPreferred,
+            mode: .inApp,
             presenter: host
         )
         let firstController = try XCTUnwrap(firstDriver.capturedViewController)
@@ -262,7 +299,7 @@ final class ShopSessionClientTests: XCTestCase {
         try await nextBrowser.launch(
             shopURL: shopURL,
             returnURL: nextReturn,
-            mode: .inAppPreferred,
+            mode: .inApp,
             presenter: host
         )
 
@@ -288,7 +325,7 @@ final class ShopSessionClientTests: XCTestCase {
             try await browser.launch(
                 shopURL: shopURL,
                 returnURL: expectedReturn,
-                mode: .inAppPreferred,
+                mode: .inApp,
                 presenter: host
             )
         }

@@ -4,9 +4,8 @@ import M2CCheckoutCore
 import UIKit
 
 public enum BrowserMode: Sendable, Equatable {
-    case inAppPreferred
-    case inAppPersistent
     case externalBrowser
+    case inApp
 }
 
 public struct M2CSessionConfig: Sendable {
@@ -15,7 +14,7 @@ public struct M2CSessionConfig: Sendable {
 
     public init(
         publishableKey: String,
-        browserMode: BrowserMode = .inAppPreferred
+        browserMode: BrowserMode = .externalBrowser
     ) {
         self.publishableKey = publishableKey
         self.browserMode = browserMode
@@ -56,6 +55,7 @@ public struct M2CCheckoutConfig: @unchecked Sendable {
     public let statusSource: StatusSource
     public let poll: PollPolicy
     public let browserMode: BrowserMode
+    public let privateBrowsing: Bool
     public let statusBackstop: M2CStatusBackstop
     public let fallbackDeadline: TimeInterval
     public let fallbackHandler: CheckoutFallbackHandler?
@@ -65,7 +65,8 @@ public struct M2CCheckoutConfig: @unchecked Sendable {
         returnURLs: ReturnURLs,
         statusSource: StatusSource,
         poll: PollPolicy = .default,
-        browserMode: BrowserMode = .inAppPreferred,
+        browserMode: BrowserMode = .externalBrowser,
+        privateBrowsing: Bool = false,
         statusBackstop: M2CStatusBackstop = .init(),
         fallbackDeadline: TimeInterval = 10,
         fallbackHandler: CheckoutFallbackHandler? = nil
@@ -75,6 +76,7 @@ public struct M2CCheckoutConfig: @unchecked Sendable {
         self.statusSource = statusSource
         self.poll = poll
         self.browserMode = browserMode
+        self.privateBrowsing = privateBrowsing
         self.statusBackstop = statusBackstop
         self.fallbackDeadline = fallbackDeadline
         self.fallbackHandler = fallbackHandler

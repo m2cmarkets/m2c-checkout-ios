@@ -34,7 +34,8 @@ private final class SampleModel: NSObject, ObservableObject,
     @Published var publishableKey = "pub_test_replace_me"
     @Published var productID = ""
     @Published var currency = "USD"
-    @Published var persistentBrowser = false
+    @Published var inAppBrowser = false
+    @Published var privateBrowsing = false
     @Published var log = "Ready"
     @Published var busy = false
 
@@ -96,7 +97,7 @@ private final class SampleModel: NSObject, ObservableObject,
             let client = try M2CShopSessionClient(
                 config: M2CSessionConfig(
                     publishableKey: self.publishableKey,
-                    browserMode: self.persistentBrowser ? .inAppPersistent : .inAppPreferred
+                    browserMode: self.inAppBrowser ? .inApp : .externalBrowser
                 )
             )
             let handle = try await client.startShopSession(
@@ -145,7 +146,8 @@ private final class SampleModel: NSObject, ObservableObject,
                 publishableKey: publishableKey,
                 returnURLs: sampleReturnURLs,
                 statusSource: .m2c,
-                browserMode: persistentBrowser ? .inAppPersistent : .inAppPreferred,
+                browserMode: inAppBrowser ? .inApp : .externalBrowser,
+                privateBrowsing: privateBrowsing,
                 fallbackHandler: fallback
             )
         )
@@ -212,7 +214,8 @@ private struct CheckoutView: View {
                     .autocapitalization(.none)
                 TextField("Currency", text: $model.currency)
                     .autocapitalization(.allCharacters)
-                Toggle("Persistent browser state", isOn: $model.persistentBrowser)
+                Toggle("In-app browser", isOn: $model.inAppBrowser)
+                Toggle("Private browsing (checkout, in-app only)", isOn: $model.privateBrowsing)
             }
             Section(header: Text("Actions")) {
                 Button("Start checkout") { model.start(fallbackEnabled: false) }

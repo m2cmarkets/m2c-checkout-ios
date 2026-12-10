@@ -12,10 +12,16 @@ final class ConfigTests: XCTestCase {
         cancel: URL(string: "mygame://checkout/cancel")!
     )
 
+    // The test bundle registers no URL types, so the public initializer would
+    // reject every custom return scheme. Rejection tests pass the schemes as
+    // registered so only the rule under test can throw.
+    private let registered: Set<String> = ["mygame"]
+
     func testM2CStatusRequiresPublishableKey() {
         XCTAssertThrowsError(
             try M2CCheckoutClient(
-                config: .init(returnURLs: returns, statusSource: .m2c)
+                config: .init(returnURLs: returns, statusSource: .m2c),
+                registeredURLSchemes: registered
             )
         )
     }
@@ -26,7 +32,8 @@ final class ConfigTests: XCTestCase {
                 config: .init(
                     returnURLs: returns,
                     statusSource: .url(template: "https://merchant.example/status/{request_id}")
-                )
+                ),
+                registeredURLSchemes: ["mygame"]
             )
         )
     }
@@ -34,7 +41,8 @@ final class ConfigTests: XCTestCase {
     func testSubscribeIsExplicitlyRejected() {
         XCTAssertThrowsError(
             try M2CCheckoutClient(
-                config: .init(returnURLs: returns, statusSource: .subscribe)
+                config: .init(returnURLs: returns, statusSource: .subscribe),
+                registeredURLSchemes: registered
             )
         )
     }
@@ -56,7 +64,8 @@ final class ConfigTests: XCTestCase {
                         returnURLs: returns,
                         statusSource: .callback { _ in .processing },
                         poll: policy
-                    )
+                    ),
+                    registeredURLSchemes: registered
                 )
             ) { error in
                 XCTAssertEqual((error as? M2CCheckoutError)?.code, .invalidRequest)
@@ -78,65 +87,264 @@ final class ConfigTests: XCTestCase {
         for pair in pairs {
             XCTAssertThrowsError(
                 try M2CCheckoutClient(
-                    config: .init(returnURLs: pair, statusSource: .callback { _ in .processing })
+                    config: .init(returnURLs: pair, statusSource: .callback { _ in .processing }),
+                    registeredURLSchemes: registered
                 )
             )
         }
     }
 
-    func testPersistentModeRequiresOneCustomReturnScheme() {
+    func testInAppModeRequiresOneCustomReturnScheme() {
+        for privateBrowsing in [false, true] {
+            XCTAssertThrowsError(
+                try M2CCheckoutClient(
+                    config: .init(
+                        returnURLs: ReturnURLs(
+                            success: URL(string: "success-app://checkout/return")!,
+                            cancel: URL(string: "cancel-app://checkout/cancel")!
+                        ),
+                        statusSource: .callback { _ in .processing },
+                        browserMode: .inApp,
+                        privateBrowsing: privateBrowsing
+                    ),
+                    registeredURLSchemes: ["success-app", "cancel-app"]
+                )
+            )
+        }
+    }
+
+    // The default browser and the Safari view can only return through a scheme
+    // the app registered; the private session and https returns need none.
+    func testCustomReturnSchemeMustBeRegisteredOutsideThePrivateSession() {
+        let httpsReturns = ReturnURLs(
+            success: URL(string: "https://merchant.example/checkout/return")!,
+            cancel: URL(string: "https://merchant.example/checkout/cancel")!
+        )
+        for mode in [BrowserMode.externalBrowser, .inApp] {
+            XCTAssertThrowsError(
+                try M2CCheckoutClient(
+                    config: .init(
+                        returnURLs: returns,
+                        statusSource: .callback { _ in .processing },
+                        browserMode: mode
+                    ),
+                    registeredURLSchemes: ["othergame"]
+                )
+            ) { error in
+                let checkoutError = error as? M2CCheckoutError
+                XCTAssertEqual(checkoutError?.code, .invalidRequest)
+                XCTAssertEqual(
+                    checkoutError?.message,
+                    "return URL scheme mygame is not registered in the app's CFBundleURLTypes, so the browser cannot return to the app"
+                )
+            }
+            XCTAssertNoThrow(
+                try M2CCheckoutClient(
+                    config: .init(
+                        returnURLs: returns,
+                        statusSource: .callback { _ in .processing },
+                        browserMode: mode
+                    ),
+                    registeredURLSchemes: ["MyGame"]
+                )
+            )
+            XCTAssertNoThrow(
+                try M2CCheckoutClient(
+                    config: .init(
+                        returnURLs: httpsReturns,
+                        statusSource: .callback { _ in .processing },
+                        browserMode: mode
+                    ),
+                    registeredURLSchemes: []
+                )
+            )
+        }
         XCTAssertThrowsError(
             try M2CCheckoutClient(
                 config: .init(
                     returnURLs: ReturnURLs(
-                        success: URL(string: "success-app://checkout/return")!,
-                        cancel: URL(string: "cancel-app://checkout/cancel")!
+                        success: URL(string: "mygame://checkout/return")!,
+                        cancel: URL(string: "othergame://checkout/cancel")!
                     ),
+                    statusSource: .callback { _ in .processing }
+                ),
+                registeredURLSchemes: ["mygame"]
+            )
+        ) { error in
+            XCTAssertEqual((error as? M2CCheckoutError)?.code, .invalidRequest)
+        }
+        XCTAssertNoThrow(
+            try M2CCheckoutClient(
+                config: .init(
+                    returnURLs: returns,
                     statusSource: .callback { _ in .processing },
-                    browserMode: .inAppPersistent
-                )
+                    browserMode: .inApp,
+                    privateBrowsing: true
+                ),
+                registeredURLSchemes: []
             )
         )
     }
 
-    func testPresentationRoutesCoverEveryModeAndReturnType() {
+    func testRegisteredSchemesAreReadFromTheBundleURLTypes() {
+        let urlTypes: [[String: Any]] = [
+            ["CFBundleURLName": "checkout", "CFBundleURLSchemes": ["mygame", "mygame-dev"]],
+            ["CFBundleURLName": "no-schemes"],
+            ["CFBundleURLSchemes": ["other"]]
+        ]
+
+        XCTAssertEqual(
+            M2CCheckoutClient.urlSchemes(fromURLTypes: urlTypes),
+            ["mygame", "mygame-dev", "other"]
+        )
+        XCTAssertEqual(M2CCheckoutClient.urlSchemes(fromURLTypes: nil), [])
+    }
+
+    // Every other test injects the registered schemes, so only this one fails
+    // if the public initializer stops reading them from the app bundle. The
+    // test host registers no URL types, so a custom return scheme must throw.
+    func testPublicInitializerChecksTheSchemesInTheMainBundle() {
+        XCTAssertThrowsError(
+            try M2CCheckoutClient(
+                config: .init(returnURLs: returns, statusSource: .callback { _ in .processing })
+            )
+        ) { error in
+            let checkoutError = error as? M2CCheckoutError
+            XCTAssertEqual(checkoutError?.code, .invalidRequest)
+            XCTAssertEqual(
+                checkoutError?.message,
+                "return URL scheme mygame is not registered in the app's CFBundleURLTypes, so the browser cannot return to the app"
+            )
+        }
+    }
+
+    func testDefaultsOpenTheDefaultBrowserWithoutPrivateBrowsing() {
+        let checkout = M2CCheckoutConfig(
+            returnURLs: returns,
+            statusSource: .callback { _ in .processing }
+        )
+        XCTAssertEqual(checkout.browserMode, .externalBrowser)
+        XCTAssertFalse(checkout.privateBrowsing)
+        XCTAssertEqual(
+            M2CSessionConfig(publishableKey: "pub_test_key").browserMode,
+            .externalBrowser
+        )
+    }
+
+    func testPresentationRoutesCoverEveryModeAndReturnType() throws {
         let httpsReturn = URL(string: "https://merchant.example/checkout/return")!
         let customReturn = URL(string: "mygame://checkout/return")!
 
+        for callbackURL in [httpsReturn, customReturn] {
+            XCTAssertEqual(
+                try browserPresentationRoute(
+                    callbackURL: callbackURL,
+                    mode: .externalBrowser,
+                    privateBrowsing: false
+                ),
+                .external
+            )
+            XCTAssertEqual(
+                try browserPresentationRoute(
+                    callbackURL: callbackURL,
+                    mode: .inApp,
+                    privateBrowsing: false
+                ),
+                .safariViewController
+            )
+        }
         XCTAssertEqual(
-            browserPresentationRoute(
-                callbackURL: httpsReturn,
-                mode: .inAppPreferred
-            ),
-            .external
-        )
-        XCTAssertEqual(
-            browserPresentationRoute(
+            try browserPresentationRoute(
                 callbackURL: customReturn,
-                mode: .inAppPreferred
+                mode: .inApp,
+                privateBrowsing: true
             ),
             .authenticationSession
         )
-        XCTAssertEqual(
-            browserPresentationRoute(
+    }
+
+    func testPrivateBrowsingNeverRoutesToAnotherSurface() {
+        let httpsReturn = URL(string: "https://merchant.example/checkout/return")!
+        let customReturn = URL(string: "mygame://checkout/return")!
+
+        XCTAssertThrowsError(
+            try browserPresentationRoute(
                 callbackURL: httpsReturn,
-                mode: .inAppPersistent
-            ),
-            .safariViewController
+                mode: .inApp,
+                privateBrowsing: true
+            )
+        ) { error in
+            XCTAssertEqual((error as? M2CCheckoutError)?.code, .invalidRequest)
+        }
+        for callbackURL in [httpsReturn, customReturn] {
+            XCTAssertThrowsError(
+                try browserPresentationRoute(
+                    callbackURL: callbackURL,
+                    mode: .externalBrowser,
+                    privateBrowsing: true
+                )
+            ) { error in
+                XCTAssertEqual((error as? M2CCheckoutError)?.code, .invalidRequest)
+            }
+        }
+    }
+
+    func testPrivateBrowsingConfigRejectsExternalBrowserAndHTTPSReturns() {
+        let httpsReturns = ReturnURLs(
+            success: URL(string: "https://merchant.example/checkout/return")!,
+            cancel: URL(string: "https://merchant.example/checkout/cancel")!
         )
-        XCTAssertEqual(
-            browserPresentationRoute(
-                callbackURL: customReturn,
-                mode: .inAppPersistent
-            ),
-            .safariViewController
+        let mixedReturns = ReturnURLs(
+            success: URL(string: "mygame://checkout/return")!,
+            cancel: URL(string: "https://merchant.example/checkout/cancel")!
         )
-        XCTAssertEqual(
-            browserPresentationRoute(
-                callbackURL: customReturn,
-                mode: .externalBrowser
+        let rejected: [(ReturnURLs, BrowserMode, String)] = [
+            (returns, .externalBrowser, "privateBrowsing requires browserMode .inApp"),
+            (
+                httpsReturns,
+                .inApp,
+                "privateBrowsing requires custom-scheme return URLs; an https return URL cannot return to a private session"
             ),
-            .external
+            (
+                mixedReturns,
+                .inApp,
+                "privateBrowsing requires custom-scheme return URLs; an https return URL cannot return to a private session"
+            )
+        ]
+        for (returnURLs, mode, message) in rejected {
+            XCTAssertThrowsError(
+                try M2CCheckoutClient(
+                    config: .init(
+                        returnURLs: returnURLs,
+                        statusSource: .callback { _ in .processing },
+                        browserMode: mode,
+                        privateBrowsing: true
+                    )
+                )
+            ) { error in
+                let checkoutError = error as? M2CCheckoutError
+                XCTAssertEqual(checkoutError?.code, .invalidRequest)
+                XCTAssertEqual(checkoutError?.message, message)
+            }
+        }
+        XCTAssertNoThrow(
+            try M2CCheckoutClient(
+                config: .init(
+                    returnURLs: returns,
+                    statusSource: .callback { _ in .processing },
+                    browserMode: .inApp,
+                    privateBrowsing: true
+                )
+            )
+        )
+        XCTAssertNoThrow(
+            try M2CCheckoutClient(
+                config: .init(
+                    returnURLs: httpsReturns,
+                    statusSource: .callback { _ in .processing },
+                    browserMode: .inApp
+                )
+            )
         )
     }
 
@@ -146,7 +354,8 @@ final class ConfigTests: XCTestCase {
             _ = try await presenter.open(
                 checkoutURL: URL(string: "https://vendor.example/pay")!,
                 callbackURL: URL(string: "mygame://checkout/return")!,
-                mode: .inAppPersistent,
+                mode: .inApp,
+                privateBrowsing: false,
                 presentationContext: DetachedPresentationProvider(),
                 onExposed: {}
             )
@@ -171,7 +380,8 @@ final class ConfigTests: XCTestCase {
             _ = try await presenter.open(
                 checkoutURL: URL(string: "https://vendor.example/pay")!,
                 callbackURL: URL(string: "mygame://checkout/return")!,
-                mode: .inAppPersistent,
+                mode: .inApp,
+                privateBrowsing: false,
                 presentationContext: AttachedPresentationProvider(host: host),
                 onExposed: {}
             )
@@ -312,7 +522,8 @@ final class ConfigTests: XCTestCase {
             try await presenter.open(
                 checkoutURL: URL(string: "https://vendor.example/pay")!,
                 callbackURL: URL(string: "mygame://checkout/return")!,
-                mode: .inAppPersistent,
+                mode: .inApp,
+                privateBrowsing: false,
                 presentationContext: AttachedPresentationProvider(host: host),
                 onExposed: { XCTFail("stalled presentation must not be exposed") }
             )
@@ -354,7 +565,8 @@ final class ConfigTests: XCTestCase {
                 _ = try await presenter.open(
                     checkoutURL: URL(string: "https://vendor.example/pay")!,
                     callbackURL: URL(string: "mygame://checkout/return")!,
-                    mode: .inAppPersistent,
+                    mode: .inApp,
+                    privateBrowsing: false,
                     presentationContext: AttachedPresentationProvider(host: host),
                     onExposed: { XCTFail("refused presentation must not be exposed") }
                 )
@@ -425,7 +637,8 @@ final class ConfigTests: XCTestCase {
             try await presenter.open(
                 checkoutURL: URL(string: "https://vendor.example/pay")!,
                 callbackURL: callbackURL,
-                mode: .inAppPersistent,
+                mode: .inApp,
+                privateBrowsing: false,
                 presentationContext: AttachedPresentationProvider(host: host),
                 onExposed: {
                     didExpose = true

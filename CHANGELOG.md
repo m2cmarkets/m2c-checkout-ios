@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.13.0 - 2026-12-09
+
+- **Breaking:** `BrowserMode` is `.externalBrowser` or `.inApp`, named for what
+  opens. `.inAppPreferred` and `.inAppPersistent` are removed: use `.inApp`
+  with `privateBrowsing: true` in place of `.inAppPreferred`, and `.inApp` in
+  place of `.inAppPersistent`. `.inApp` presents `SFSafariViewController`,
+  which lets a returning buyer stay signed in at the vendor.
+- **Breaking:** `M2CCheckoutConfig` and `M2CSessionConfig` default to
+  `.externalBrowser`, so checkout and shop sessions open in the device's
+  default browser unless you set `browserMode`. The default browser can return
+  only to a custom scheme the app registers in `CFBundleURLTypes`, or to a
+  Universal Link. Forward the return URL with `handleOpenURL` or
+  `handleUserActivity`. "App Store rules for external checkout" in the README
+  explains the default.
+- **Breaking:** `M2CCheckoutClient` fails with `invalidRequest` when a custom
+  return scheme is not registered in the app's `CFBundleURLTypes`, at creation
+  or at `start` for return URLs supplied on the request. This applies to
+  `.externalBrowser` and to `.inApp` without `privateBrowsing`, where the
+  browser could not hand the buyer back to the app. HTTPS returns are not
+  checked. The check reads the main bundle, so a unit test the app does not
+  host must use HTTPS return URLs.
+- Private browsing is opt-in through `M2CCheckoutConfig.privateBrowsing` and
+  applies to checkout only. It requires `.inApp` and custom-scheme return URLs.
+  `privateBrowsing` with `.externalBrowser`, or with an HTTPS success or cancel
+  URL, fails with `invalidRequest` instead of opening a non-private browser.
+- Document the StoreKit calls an app makes before the SDK where Apple runs an
+  external purchase program. The SDK shows no disclosure and calls no StoreKit
+  API.
+
 ## 0.12.0 - 2026-10-18
 
 - **Breaking:** `AuctionRequest` requires `productID`; `transactionValue`

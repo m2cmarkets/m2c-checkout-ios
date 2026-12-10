@@ -76,6 +76,11 @@ Schemes**. The equivalent `Info.plist` entry is:
 </array>
 ```
 
+The client checks this registration. With the default browser or `.inApp`
+without `privateBrowsing`, a custom return scheme that the app has not
+registered fails with `invalidRequest` when the client is created, or at `start`
+for return URLs supplied on the request.
+
 Forward URLs to the SDK. In SwiftUI:
 
 ```swift
@@ -98,18 +103,17 @@ WindowGroup {
 UIKit apps should forward `application(_:open:options:)` or the corresponding
 scene-delegate URL-context callback to `handleOpenURL`.
 
-The default privacy-preferred mode uses an ephemeral
-`ASWebAuthenticationSession` for custom schemes. HTTPS returns use the external
-browser, so the default is not a universal ephemerality guarantee. The SDK
-observes the normal application lifecycle. The explicit
+Checkout opens in the device's default browser by default. The app moves to the
+background, so this forwarding is how the SDK learns that the buyer returned.
+The SDK observes the normal application lifecycle. The explicit
 `notifyDidEnterBackground` and `notifyDidBecomeActive` methods are available only
 for unusual lifecycle bridges.
 
 ### Universal Links
 
-HTTPS return URLs use the external browser in the default and external modes;
-persistent mode keeps them in `SFSafariViewController`. Every mode still needs
-the same Universal Link setup:
+HTTPS return URLs work with the default browser and with `.inApp`, which keeps
+them in `SFSafariViewController`. They cannot be combined with
+`privateBrowsing`. Both modes need the same Universal Link setup:
 
 1. Add the **Associated Domains** capability to the app target with
    `applinks:checkout.example.com`.
@@ -159,16 +163,25 @@ let checkoutClient = try M2CCheckoutClient(
 
 Choose a browser mode deliberately:
 
-| Mode | Behavior |
-|---|---|
-| `.inAppPreferred` (default) | Requests an ephemeral authentication session for custom-scheme returns. HTTPS returns use the external browser. |
-| `.inAppPersistent` | Presents `SFSafariViewController` and allows system-managed, app-isolated website state for custom-scheme or Universal Link returns. |
-| `.externalBrowser` | Opens the default browser directly. |
+| `browserMode` | `privateBrowsing` | Behavior |
+|---|---|---|
+| `.externalBrowser` (default) | `false` | Opens the device's default browser with its normal state. The app must forward the return URL. |
+| `.inApp` | `false` | Presents `SFSafariViewController` for custom-scheme or Universal Link returns. The system keeps its website data per app, separate from Safari, so a returning buyer can stay signed in at the vendor. |
+| `.inApp` | `true` | Opens a private authentication session that keeps no website data. Custom-scheme returns only. |
 
-Persistent mode is best effort. It does not share the customer's existing Safari
-session or guarantee cookie retention, AutoFill, remembered identity, or wallet
-availability. Enable it with `browserMode: .inAppPersistent`, and test every
-vendor and device combination you intend to support.
+`privateBrowsing` is opt-in and applies to checkout only; shop sessions are never
+private. Setting it with `.externalBrowser` or with an HTTPS return URL fails
+with `invalidRequest` instead of opening a non-private browser.
+
+Saved vendor state is best effort. The in-app Safari view does not share the
+customer's existing Safari session, and no mode guarantees cookie retention,
+AutoFill, remembered identity, or wallet availability. Test every vendor and
+device combination you intend to support.
+
+Some App Store terms require an external checkout link to open in the device's
+default browser, which is the default mode. See
+[App Store rules for external checkout](README.md#app-store-rules-for-external-checkout)
+before choosing `.inApp`.
 
 The publishable key is designed to ship in the app, but source control does not
 need to contain environment-specific values. Inject the test or live key from
@@ -191,8 +204,8 @@ responsible for the operation.
 
 The SDK needs an `M2CCheckoutPresentationContextProviding` object. This supplies
 both the authentication-session anchor and the explicit, currently visible view
-controller used by persistent mode. For a UIKit checkout screen, the controller
-can provide both directly:
+controller used by `.inApp`. For a UIKit checkout screen, the controller can
+provide both directly:
 
 ```swift
 final class CheckoutViewController: UIViewController,
@@ -300,18 +313,20 @@ Before TestFlight or App Store upload:
 - Build the package and app for both an iOS Simulator and
   `generic/platform=iOS`. Do not rely only on the currently active architecture.
 - Test a successful return, cancel, browser dismissal, backgrounding, and
-  process termination in both enabled browser modes on iOS 14 and the current
+  process termination in every browser mode you enable on iOS 14 and the current
   iOS release.
 - Test custom-scheme and Universal Link returns on a signed physical device.
 - For each checkout behavior you advertise, record the OS, vendor, SDK version,
   and whether a second checkout retained vendor state. Record AutoFill and wallet
-  results separately; persistent mode does not guarantee either feature.
+  results separately; no browser mode guarantees either feature.
 - Exercise the signed webhook through fulfillment with sandbox data.
 - Test the live key and live registered return scheme without granting value.
 - Review the app's policy eligibility, privacy notice, and App Privacy answers.
   The SDK package includes its privacy manifest and cannot read browser-managed
   website data, but the app's vendors and complete behavior control its
   disclosures.
+- Confirm the app presents the disclosure sheet or screen Apple requires before
+  it calls the SDK. The SDK shows none of its own.
 
 Useful package gates from the repository root are:
 

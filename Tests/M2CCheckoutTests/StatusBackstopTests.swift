@@ -122,11 +122,15 @@ final class StatusBackstopTests: XCTestCase {
         let status = try await client.checkStatus(requestID: "req_original")
         XCTAssertEqual(status, .completed)
         XCTAssertEqual(transport.backstopCalls, 1)
-        XCTAssertThrowsError(try M2CCheckoutClient(config: M2CCheckoutConfig(
-            returnURLs: returnURLs,
-            statusSource: .callback { _ in .processing },
-            statusBackstop: .init(enabled: true)
-        )))
+        // Registered so the missing key, not the unregistered scheme, is what throws.
+        XCTAssertThrowsError(try M2CCheckoutClient(
+            config: M2CCheckoutConfig(
+                returnURLs: returnURLs,
+                statusSource: .callback { _ in .processing },
+                statusBackstop: .init(enabled: true)
+            ),
+            registeredURLSchemes: ["mygame"]
+        ))
     }
 
     func testShortPollReservesOneBackstopBeforeThresholdWithoutAnotherCheckout() async throws {
@@ -440,7 +444,7 @@ private final class BackstopBrowser: BrowserPresenting {
     var outcome: BrowserOutcome
     var calls = 0
     init(outcome: BrowserOutcome = .ambiguous) { self.outcome = outcome }
-    func open(checkoutURL: URL, callbackURL: URL, mode: BrowserMode,
+    func open(checkoutURL: URL, callbackURL: URL, mode: BrowserMode, privateBrowsing: Bool,
                  presentationContext: M2CCheckoutPresentationContextProviding,
                  onExposed: @MainActor @escaping () -> Void) async throws -> BrowserOutcome {
         onExposed()

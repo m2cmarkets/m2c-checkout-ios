@@ -11,6 +11,9 @@ public final class M2CCheckoutClient {
     private let resumeStore: any ResumeStoring
     private let clock: any CheckoutClock
     private let sleeper: any CheckoutSleeper
+    // nil when the collaborators are injected: no app bundle stands behind
+    // the return route, so there is nothing to check a scheme against.
+    private let registeredURLSchemes: Set<String>?
     private var continuations: [UUID: AsyncStream<CheckoutState>.Continuation] = [:]
 
     public private(set) var state: CheckoutState = .idle
@@ -26,14 +29,26 @@ public final class M2CCheckoutClient {
         }
     }
 
-    public init(config: M2CCheckoutConfig) throws {
-        try Self.validate(config)
-        self.config = config
-        self.transport = CheckoutTransport()
-        self.browser = SystemBrowserPresenter()
-        self.resumeStore = UserDefaultsResumeStore()
-        self.clock = SystemCheckoutClock()
-        self.sleeper = TaskCheckoutSleeper()
+    public convenience init(config: M2CCheckoutConfig) throws {
+        try self.init(
+            config: config,
+            registeredURLSchemes: M2CCheckoutClient.urlSchemes(
+                fromURLTypes: Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes")
+            )
+        )
+    }
+
+    // Takes the registered schemes because a test bundle's host registers none.
+    convenience init(config: M2CCheckoutConfig, registeredURLSchemes: Set<String>?) throws {
+        try self.init(
+            config: config,
+            transport: CheckoutTransport(),
+            browser: SystemBrowserPresenter(),
+            resumeStore: UserDefaultsResumeStore(),
+            clock: SystemCheckoutClock(),
+            sleeper: TaskCheckoutSleeper(),
+            registeredURLSchemes: registeredURLSchemes
+        )
     }
 
     init(
@@ -42,15 +57,22 @@ public final class M2CCheckoutClient {
         browser: any BrowserPresenting,
         resumeStore: any ResumeStoring,
         clock: any CheckoutClock,
-        sleeper: any CheckoutSleeper
+        sleeper: any CheckoutSleeper,
+        registeredURLSchemes: Set<String>? = nil
     ) throws {
         try Self.validate(config)
+        try Self.validateRegisteredSchemes(
+            config.returnURLs,
+            config: config,
+            registered: registeredURLSchemes
+        )
         self.config = config
         self.transport = transport
         self.browser = browser
         self.resumeStore = resumeStore
         self.clock = clock
         self.sleeper = sleeper
+        self.registeredURLSchemes = registeredURLSchemes
     }
 
     public func start(
@@ -78,7 +100,12 @@ public final class M2CCheckoutClient {
             cancel: request.cancelURL ?? config.returnURLs.cancel
         )
         do {
-            try Self.validate(returnURLs, browserMode: config.browserMode)
+            try Self.validatePresentation(returnURLs, config: config)
+            try Self.validateRegisteredSchemes(
+                returnURLs,
+                config: config,
+                registered: registeredURLSchemes
+            )
             session = try await transport.createAuction(
                 request: request,
                 returnURLs: returnURLs,
@@ -353,6 +380,7 @@ public final class M2CCheckoutClient {
                 checkoutURL: session.checkoutURL,
                 callbackURL: returnURLs.success,
                 mode: config.browserMode,
+                privateBrowsing: config.privateBrowsing,
                 presentationContext: presentationContext
             ) { [resumeStore] in
                 exposed = true
@@ -762,7 +790,7 @@ public final class M2CCheckoutClient {
     }
 
     private static func validate(_ config: M2CCheckoutConfig) throws {
-        try validate(config.returnURLs, browserMode: config.browserMode)
+        try validatePresentation(config.returnURLs, config: config)
         if let key = config.publishableKey { try CheckoutValidation.validatePublishableKey(key) }
         try config.poll.validate()
         switch config.statusSource {
@@ -794,6 +822,56 @@ public final class M2CCheckoutClient {
                 "fallbackDeadline must be between 8 and 30 seconds"
             )
         }
+    }
+
+    // Recovery validates return URLs without this: it classifies a return and
+    // presents nothing, so the surface rules must not discard a saved checkout.
+    private static func validatePresentation(
+        _ returnURLs: ReturnURLs,
+        config: M2CCheckoutConfig
+    ) throws {
+        for callbackURL in [returnURLs.success, returnURLs.cancel] {
+            _ = try browserPresentationRoute(
+                callbackURL: callbackURL,
+                mode: config.browserMode,
+                privateBrowsing: config.privateBrowsing
+            )
+        }
+        try validate(returnURLs, browserMode: config.browserMode)
+    }
+
+    // The default browser and the in-app Safari view hand a custom-scheme
+    // return to the app through its registered URL types. An unregistered
+    // scheme leaves the buyer on a browser error page after paying, so it
+    // fails here instead. The private authentication session captures its
+    // callback itself and needs no registration.
+    private static func validateRegisteredSchemes(
+        _ returnURLs: ReturnURLs,
+        config: M2CCheckoutConfig,
+        registered: Set<String>?
+    ) throws {
+        guard let registered else { return }
+        let route = try browserPresentationRoute(
+            callbackURL: returnURLs.success,
+            mode: config.browserMode,
+            privateBrowsing: config.privateBrowsing
+        )
+        guard route != .authenticationSession else { return }
+        for returnURL in [returnURLs.success, returnURLs.cancel] {
+            guard let scheme = returnURL.scheme?.lowercased(),
+                  scheme != "https", scheme != "http",
+                  !registered.contains(where: { $0.lowercased() == scheme })
+            else { continue }
+            throw M2CCheckoutError(
+                .invalidRequest,
+                "return URL scheme \(scheme) is not registered in the app's CFBundleURLTypes, so the browser cannot return to the app"
+            )
+        }
+    }
+
+    static func urlSchemes(fromURLTypes value: Any?) -> Set<String> {
+        let urlTypes = value as? [[String: Any]] ?? []
+        return Set(urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] })
     }
 
     private static func validate(_ returnURLs: ReturnURLs, browserMode: BrowserMode) throws {

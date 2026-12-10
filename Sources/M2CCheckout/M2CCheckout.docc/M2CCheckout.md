@@ -14,11 +14,15 @@ merchant backend verifies M2C's signed conversion webhook.
 
 ## Return handling
 
-The default mode uses an ephemeral `ASWebAuthenticationSession` for custom
-schemes and the external browser for HTTPS callbacks. The opt-in persistent mode
-uses `SFSafariViewController` for either return type and allows system-managed,
-app-isolated website state without guaranteeing retention, AutoFill, or wallet
-availability. Forward warm and cold returns through
+The default mode, ``BrowserMode/externalBrowser``, opens the device's default
+browser for either return type. ``BrowserMode/inApp`` presents
+`SFSafariViewController` for either return type; the system keeps its website
+data per app, separate from Safari, without guaranteeing retention, AutoFill, or
+wallet availability. Setting `privateBrowsing` on ``M2CCheckoutConfig`` with
+``BrowserMode/inApp`` opens a private `ASWebAuthenticationSession` instead. It
+requires custom-scheme return URLs, and any other combination fails with
+`invalidRequest`. Shop sessions are never private. Forward warm and cold returns
+through
 ``M2CCheckoutClient/handleOpenURL(_:returnURLs:)`` or
 ``M2CCheckoutClient/handleUserActivity(_:returnURLs:)``.
 

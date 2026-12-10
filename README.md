@@ -18,7 +18,7 @@ Add `https://github.com/m2cmarkets/m2c-checkout-ios.git` in Swift Package
 Manager, select the `M2CCheckout` product, choose a released semantic version,
 and import `M2CCheckout`.
 
-Current version: `0.12.0`.
+Current version: `0.13.0`.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete dashboard, return-routing,
 status-endpoint, release-build, and TestFlight or App Store deployment setup.
@@ -56,7 +56,9 @@ let result = try await client.start(
 )
 ```
 
-Forward custom-scheme and Universal Link returns from the app or scene delegate:
+Forward custom-scheme and Universal Link returns from the app or scene delegate.
+Checkout opens in the device's default browser by default, so these calls are
+how the SDK learns that the buyer came back:
 
 ```swift
 M2CCheckoutClient.handleOpenURL(url, returnURLs: returnURLs)
@@ -77,6 +79,14 @@ For custom-scheme returns, register the scheme in the app target's
   </dict>
 </array>
 ```
+
+The default browser and the in-app Safari view can return only through a
+registered scheme, so the client fails with `invalidRequest` when a custom
+return scheme is missing from `CFBundleURLTypes`. A `privateBrowsing` session
+and HTTPS returns need no registration. The check reads the main bundle, so a
+process whose main bundle is not your app, such as a unit test the app does not
+host, rejects every custom return scheme. Create the client from an app-hosted
+test, or use HTTPS return URLs there.
 
 The SDK observes background and active lifecycle events for external-browser
 returns. The `notifyDidEnterBackground()` and `notifyDidBecomeActive()` methods
@@ -149,27 +159,47 @@ returns. A session-only integration does not need checkout return URLs, polling,
 persistence, or fallback configuration.
 
 Shop-session browser behavior differs from the checkout return flow described
-below. With a presenter, both `.inAppPreferred` and `.inAppPersistent` use
-`SFSafariViewController`, whose browser-managed vendor state is not guaranteed
-to be ephemeral. With no presenter, either mode opens the default browser.
-`.externalBrowser` always opens the default browser. The SDK cannot read or
-manipulate browser-managed data, so test the vendor and device combinations you
-intend to support.
+below. The default, `.externalBrowser`, opens the device's default browser.
+`.inApp` presents `SFSafariViewController` when you pass a presenter and opens
+the default browser when you pass none. Shop sessions are never private: both
+surfaces can keep vendor website data, and `privateBrowsing` does not apply to
+them. The SDK cannot read or manipulate browser-managed data, so test the vendor
+and device combinations you intend to support.
 
 ## Checkout browser modes
 
-| Mode | iOS surface | Browser state |
-|---|---|---|
-| `.inAppPreferred` (default) | Ephemeral `ASWebAuthenticationSession` for custom-scheme returns; external browser for HTTPS returns | Privacy-preferred. HTTPS returns and future compatibility fallbacks are not an ephemerality guarantee. |
-| `.inAppPersistent` | `SFSafariViewController` | Allows system-managed, app-isolated website state. Retention, autofill, and wallet availability depend on the vendor page, device, region, and OS. It does not share the customer's existing Safari session. |
-| `.externalBrowser` | Default browser | Uses the browser's normal state and requires the app to forward the configured return URL. |
+`browserMode` selects what opens. `privateBrowsing` is a separate switch and is
+off by default.
 
-All modes require an `M2CCheckoutPresentationContextProviding` object. Persistent
-mode uses its explicit `checkoutPresentingViewController`; provide the currently
-visible controller rather than making the SDK infer one from global windows.
-Persistent mode may leave vendor-controlled website data on the device. The SDK
-cannot read or manipulate that data. Test each intended vendor and device
-combination before describing remember-me, AutoFill, or wallet support.
+| `browserMode` | `privateBrowsing` | What opens | Browser state |
+|---|---|---|---|
+| `.externalBrowser` (default) | `false` | The device's default browser | The browser's normal state, including any vendor sign-in the buyer already has there. |
+| `.inApp` | `false` | `SFSafariViewController` | Website data the system keeps for this app's in-app Safari view, so a returning buyer can stay signed in at the vendor. That data is per app and is not shared with Safari. |
+| `.inApp` | `true` | Private `ASWebAuthenticationSession` | Starts without saved website data and keeps none afterwards. Requires custom-scheme return URLs. |
+
+With the default browser the app moves to the background and the SDK cannot see
+the redirect. The buyer returns through your custom scheme or Universal Link,
+and the app must forward that URL with `handleOpenURL` or `handleUserActivity`
+as shown above. When the buyer comes back without a return URL, the SDK polls
+the status source for the outcome.
+
+`privateBrowsing` is opt-in. It requires `browserMode: .inApp` and custom-scheme
+success and cancel URLs, because a private session can only return through a
+custom scheme. Any other combination fails with `invalidRequest` when the client
+is created, or at `start` for return URLs supplied on the request. The SDK never
+opens a non-private browser in its place.
+
+With `.inApp`, custom-scheme success and cancel URLs must use the same scheme.
+All modes require an `M2CCheckoutPresentationContextProviding` object. `.inApp`
+without `privateBrowsing` presents from its explicit
+`checkoutPresentingViewController`; provide the currently visible controller
+rather than making the SDK infer one from global windows.
+
+The default browser and the in-app Safari view may leave vendor-controlled
+website data on the device. The SDK cannot read or manipulate that data.
+Retention, AutoFill, and wallet availability depend on the vendor page, device,
+region, and OS. Test each intended vendor and device combination before
+describing remember-me, AutoFill, or wallet support.
 
 The SDK never grants an entitlement. Fulfill purchases only from M2C's signed
 server webhook. `fallbackStarted` means the merchant's native billing handler
@@ -188,16 +218,37 @@ The package includes `PrivacyInfo.xcprivacy`, declaring the SDK's transaction
 context and required-reason use of `UserDefaults`. Your app remains responsible
 for its complete App Privacy disclosure, privacy notice, retention behavior, and
 the behavior of every other component it ships. That review includes vendor
-website data retained by a persistent browser surface even though the SDK cannot
-access it. Review the actual integration and applicable requirements rather than
-copying a generic disclosure answer.
+website data retained by the default browser or the in-app Safari view even
+though the SDK cannot access it. Review the actual integration and applicable
+requirements rather than copying a generic disclosure answer.
 
-## App Store policy
+## App Store rules for external checkout
 
 The SDK is checkout transport, not a determination that external checkout is
-permitted. Store rules vary by product category, region, program, and checkout
-surface. The merchant must confirm that each use is permitted and complete any
-required entitlement, disclosure, or alternative-billing work before enabling
-it. Native billing fallback remains the merchant's own StoreKit integration.
+permitted. It shows no disclosure of its own and calls no StoreKit API.
+
+Where Apple runs an external purchase program for a storefront, the app does
+the StoreKit work before calling the SDK: check
+`ExternalPurchaseCustomLink.isEligible`, show Apple's disclosure sheet with
+`showNotice`, and request an external purchase token with `token(for:)` for
+your backend to report the purchase with. Apple's calls take no URL and the app
+opens the link afterward, so call `start` once the player continues. On some
+storefronts and iOS versions Apple has the app build the sheet from Apple's
+design instead. Apple's older link entitlement opens a fixed URL declared in
+`Info.plist`, which a per-checkout vendor URL cannot satisfy.
+
+Those programs set rules the SDK cannot meet for you. Several require Apple's
+in-app purchase to be offered at the same time and as prominently as the
+external option, which the native billing fallback alone does not do. They
+restrict or gate link-outs for minors, set requirements for the payment
+provider, and charge a commission on linked purchases. Some require the link to
+open in a web browser app, which is the default `browserMode`; check the terms
+for each storefront you ship to before choosing `.inApp`.
+
+The rules vary by storefront, product category, and program, and they are still
+changing. Compliance for your category, region, and storefront stays your
+responsibility: confirm that each use is permitted and complete any required
+entitlement, disclosure, or alternative-billing work before enabling it. Native
+billing fallback remains the merchant's own StoreKit integration.
 
 Client-initiated checkout uses your product ID, such as `gems_100`, registered in Dashboard > Products for the key's account. Products, prices, and availability are shared across live and test; credentials, routing, and transactions remain separate. Product IDs are case-sensitive: 1-128 ASCII letters, digits, `.`, `_`, `:` or `-`, starting with a letter or digit. Pass optional currency (`currency` in web, iOS and Android; `Currency` in Unity) to select a configured price; it is required when the product has multiple active currencies and must be an uppercase supported ISO 4217 code. Quantity defaults to one and cannot exceed the configured maximum. M2C resolves the amount and description. Price edits keep your product ID stable and apply to new checkouts in both modes. Generated database and price IDs stay internal. Secret-key backend checkout supports either the same product IDs or raw server-calculated pricing; do not combine product IDs with raw amounts or descriptions. Fulfill from the signed webhook's `catalog_purchase` snapshot; a client reference is not buyer authentication.
